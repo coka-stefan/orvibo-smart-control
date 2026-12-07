@@ -130,6 +130,45 @@ class CloudClientIsolationTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await client.ensure_login())
         self.assertFalse(family_called)
 
+    async def test_unreachable_cloud_is_flagged_as_network_error(self) -> None:
+        client = self._client(self.cloud.CHINA_CLOUD)
+
+        async def failing_send_request(url, data, params=None):
+            raise TimeoutError("Timeout while contacting DNS servers")
+
+        client._send_request = failing_send_request
+        self.assertFalse(await client.async_detect_cloud("family-1"))
+        self.assertTrue(client.last_login_network_error)
+
+    async def test_rejected_login_is_not_a_network_error(self) -> None:
+        client = self._client(self.cloud.CHINA_CLOUD)
+
+        async def rejecting_send_request(url, data, params=None):
+            return {"message": "wrong password"}
+
+        client._send_request = rejecting_send_request
+        self.assertFalse(await client.async_detect_cloud("family-1"))
+        self.assertFalse(client.last_login_network_error)
+
+    async def test_network_error_flag_resets_on_successful_login(self) -> None:
+        client = self._client(self.cloud.CHINA_CLOUD)
+        client.last_login_network_error = True
+
+        async def ok_send_request(url, data, params=None):
+            if "getOauthToken" in url:
+                return {"data": {"access_token": "token-1", "user_id": "user-1"}}
+            return {"data": [{"familyId": "family-1", "familyName": "Home"}]}
+
+        client._send_request = ok_send_request
+        self.assertTrue(await client.async_detect_cloud("family-1"))
+        self.assertFalse(client.last_login_network_error)
+
+    def test_transient_error_classification(self) -> None:
+        is_transient = self.https_client.is_transient_network_error
+        self.assertTrue(is_transient(TimeoutError()))
+        self.assertTrue(is_transient(OSError("dns")))
+        self.assertFalse(is_transient(ValueError("bad json")))
+
     async def test_oauth_uses_structured_get_query_parameters(self) -> None:
         client = self._client(self.cloud.CHINA_CLOUD)
         captured = {}

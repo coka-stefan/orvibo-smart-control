@@ -110,9 +110,11 @@ def _load_coordinator_module(package_name="orvibo_smart_control_coordinator_test
             self.family_name = None
             self.gateway_ips = {"gateway-1": "192.0.2.1"}
             self.user_id = "user-id"
+            self.detect_result = True
+            self.last_login_network_error = False
 
         async def async_detect_cloud(self, _family_id):
-            return True
+            return self.detect_result
 
         async def fetch_device_status(self):
             raise AssertionError("LAN-only coordinator must not poll the cloud")
@@ -311,6 +313,22 @@ class CoordinatorTransportTests(unittest.TestCase):
 
         coordinator._init_ssl_client.assert_awaited_once()
         coordinator._init_lan_gateways.assert_awaited_once()
+
+    def test_unreachable_cloud_retries_instead_of_reauth(self):
+        coordinator = self.make_coordinator(self.module.TransportMode.AUTO)
+        coordinator.https_client.detect_result = False
+        coordinator.https_client.last_login_network_error = True
+
+        with self.assertRaises(self.module.UpdateFailed):
+            asyncio.run(coordinator._async_setup())
+
+    def test_rejected_cloud_login_requests_reauth(self):
+        coordinator = self.make_coordinator(self.module.TransportMode.AUTO)
+        coordinator.https_client.detect_result = False
+        coordinator.https_client.last_login_network_error = False
+
+        with self.assertRaises(self.module.ConfigEntryAuthFailed):
+            asyncio.run(coordinator._async_setup())
 
     def test_independent_credentials_reach_gateway_manager(self):
         lan_credentials = self.module.AccountCredentials(

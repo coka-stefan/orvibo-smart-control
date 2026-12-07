@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import json
 import aiohttp
@@ -26,6 +27,19 @@ from .const import (
 _LOGGER = logging.getLogger(__name__)
 
 
+def is_transient_network_error(err: BaseException) -> bool:
+    """Return True when a request failed because the cloud could not be reached.
+
+    DNS failures, refused connections, timeouts and 5xx answers say nothing about
+    the credentials, so callers must retry instead of asking for reauthentication.
+    """
+    response_error = getattr(aiohttp, "ClientResponseError", None)
+    if response_error is not None and isinstance(err, response_error):
+        return err.status >= 500
+    client_error = getattr(aiohttp, "ClientError", OSError)
+    return isinstance(err, (client_error, asyncio.TimeoutError, OSError))
+
+
 class HttpsClient:
     def __init__(
         self,
@@ -46,6 +60,8 @@ class HttpsClient:
         self.family_name: Optional[str] = None
         self.family_list: List[Dict[str, str]] = []  # All families
         self.gateway_ips: Dict[str, str] = {}  # MixPad gateway uid to LAN IP
+        # Set when the last login attempt failed because the cloud was unreachable
+        self.last_login_network_error = False
 
     @property
     def is_logged_in(self) -> bool:
@@ -94,6 +110,7 @@ class HttpsClient:
                 await session.close()
 
     async def ensure_login(self) -> bool:
+        self.last_login_network_error = False
         if not self.access_token or not self.user_id:
             data = await self._fetch_access_token()
             if data:
@@ -139,6 +156,8 @@ class HttpsClient:
             _LOGGER.info("HTTPS access token request succeeded")
             return resp["data"]
         except Exception as e:
+            if is_transient_network_error(e):
+                self.last_login_network_error = True
             _LOGGER.error("HTTPS request failed: %s", e)
             return {}
 
@@ -197,6 +216,8 @@ class HttpsClient:
                 return {}
             return {"familyId": self.family_id, "familyName": self.family_name}
         except Exception as e:
+            if is_transient_network_error(e):
+                self.last_login_network_error = True
             _LOGGER.error("HTTPS request failed: %s", e)
             return {}
 
@@ -232,10 +253,14 @@ class HttpsClient:
     async def async_detect_cloud(self, family_id: str | None = None) -> bool:
         """Select the first partition where this account/family can log in."""
         preferred_family = str(family_id or self.family_id or "").strip() or None
+        network_error = False
         for cloud in cloud_candidates(self.cloud):
             await self.switch_cloud(cloud, family_id=preferred_family)
             if await self.ensure_login():
                 return True
+            network_error = network_error or self.last_login_network_error
+        # If any partition was unreachable, a failed login does not prove bad credentials
+        self.last_login_network_error = network_error
         return False
 
     async def _readtable(self, device_flag: int) -> Optional[Dict[str, Any]]:
