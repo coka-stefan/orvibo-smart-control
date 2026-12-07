@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+## [0.2.6b19] - 2026-12-07
+
+### Fixed
+
+- Retry setup automatically when the ORVIBO cloud can't be reached. A DNS
+  failure, timeout, connection error or server error during the cloud login
+  (for example, Home Assistant starting during an internet outage) no longer
+  puts the entry into re-authentication; Home Assistant retries until the
+  cloud is back. Logins the cloud actually rejects still ask for
+  re-authentication.
+
 ## [0.2.6b18] - 2026-10-18
 
 ### Fixed
