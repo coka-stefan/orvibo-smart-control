@@ -480,6 +480,9 @@ class OrviboSmartControlCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
                 self.https_client.family_name = None
 
             if not await self.https_client.async_detect_cloud(self.family_id):
+                if self.https_client.last_login_network_error:
+                    # DNS/network outage (e.g. HA starting before the router): retry, don't ask for reauth
+                    raise UpdateFailed('ORVIBO cloud is unreachable; will retry')
                 raise ConfigEntryAuthFailed('HTTPS login failed')
 
             _LOGGER.debug("Step 1: fetching device list (three fallback paths)...")
