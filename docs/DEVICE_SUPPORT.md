@@ -93,6 +93,16 @@ Temperature/humidity sensors remain independent devices; they are not forcibly l
 
 Even if MixPad discovers a door lock, it does not use the LAN state or control path. Temporary passwords and media use cloud services rather than the ordinary device-control channel. To use locks or clothes dryers, do not select pure LAN; keep the default combined mode or use pure cloud mode.
 
+## MixPad multimedia
+
+| Device or protocol profile | Home Assistant | Capabilities | Channel |
+| --- | --- | --- | --- |
+| Background music host `128` | `media_player` | Play/pause, previous/next track, volume, mute, seek | Cloud control |
+
+Commands and state fields come from static analysis of the ORVIBO app APK `5.2.6.307`. There is no evidence that the MixPad LAN `8088` channel accepts the same music commands, so pure LAN mode does not offer this control. Music control and state queries both use `cmd=289`. Upstream reports that playback works on a MixPad 7 Ultra with QQ Music; other actions, models and sources still need separate verification, and the music host category keeps `hardware_verified=false`.
+
+The separate `orvibo_smart_control.speak` service updates the text of a dedicated app scene and then executes it. It needs a uniquely named scene containing only one MixPad voice announcement action and works in combined or cloud-only mode. Arbitrary audio URL and file playback is not implemented; the media player's play button is not a custom audio entry point. See the [text announcement guide](mixpad-audio-playback.md).
+
 ## Cameras and NVRs (read-only diagnostics)
 
 Ordinary cameras (`deviceType=14`) and NVRs (`deviceType=162`) appear in the “Cameras” device-selection group. If selected, the integration creates only “Transport Path” and “Camera SDK Recognition” diagnostic sensors; it does not create live camera entities. Diagnostics remain viewable when the device is offline. SDK type comes from the latest inventory snapshot and does not mean a live connection succeeded.

@@ -28,6 +28,7 @@ from .lock_media_manager import LockMediaManager
 from .temp_password_manager import TempPasswordManager
 from .device_inventory import DeviceInventory
 from .control_executor import ControlExecutor
+from .speech import SpeechError, SpeechManager
 from .const import (
     DOMAIN,
     SSL_PORT,
@@ -72,6 +73,15 @@ class OrviboSmartControlCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
         )
         self.https_client.family_id = credentials.family_id or None
         self.ssl_client = None
+        self.speech = SpeechManager(
+            lambda: self.https_client.fetch_speech_table(),
+            lambda scene_no, binding: self.ssl_client.update_speech_scene(
+                scene_no, binding,
+            ),
+            lambda scene_no, scene_id: self.ssl_client.execute_speech_scene(
+                scene_no, scene_id,
+            ),
+        )
         self.gateway_manager: Optional[GatewayManager] = None
         self.lan_adapter: Optional[LanControlAdapter] = None
         self._lan_discover_task: Optional[asyncio.Task] = None
@@ -530,6 +540,7 @@ class OrviboSmartControlCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
                     )
                 if ssl_ok:
                     await self._query_clothes_horse_initial_status()
+                    await self._query_media_initial_status()
                     # Prefetch lock COS media credentials so event URLs can be signed immediately
                     self.hass.async_create_task(self._prewarm_cos_credentials())
                 else:
@@ -797,6 +808,23 @@ class OrviboSmartControlCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
             except Exception as e:
                 _LOGGER.warning(f"[Initial clothes dryer query] {device_id} failed: {e}")
 
+    async def _query_media_initial_status(self) -> None:
+        """Query each distinct cloud music host after SSL login."""
+        if not self.ssl_client:
+            return
+        queried_uids: set[str] = set()
+        for device in self.devices.values():
+            if classify_device(device) != DeviceCategory.MUSIC_HOST:
+                continue
+            uid = str(device.get("uid") or "")
+            if not uid or uid in queried_uids:
+                continue
+            queried_uids.add(uid)
+            try:
+                await self.ssl_client.send_media_status_query(uid)
+            except Exception as e:
+                _LOGGER.warning("[Music initial query] uid=%s failed: %s", uid, e)
+
     async def _wait_for_control_response(self, device_id: str) -> dict | None:
         """Wait for the device state after sending a control command, with a 3-second timeout fallback."""
         return await self.control.wait_for_response(device_id)
@@ -1056,6 +1084,63 @@ class OrviboSmartControlCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
         return await self.control.set_ventilation_preset_mode(
             device_id, preset_mode
         )
+
+    # ------------------------------------------------------------------
+    # MixPad scene speech (cloud cmd=195 update, then cmd=197 execute)
+    # ------------------------------------------------------------------
+    async def async_speak(self, scene_name: str, message: str) -> dict:
+        """Update the explicitly selected dedicated speech scene and execute it."""
+        if self.transport_mode == TransportMode.LAN_ONLY or self.ssl_client is None:
+            raise SpeechError("cloud_unavailable")
+        return await self.speech.speak(scene_name, message)
+
+    # ------------------------------------------------------------------
+    # MixPad background music (cloud cmd=289, type=2 song control)
+    # ------------------------------------------------------------------
+    async def async_media_control(
+        self,
+        device_id: str,
+        action: str,
+        value: int | None = None,
+    ) -> bool:
+        device = self.devices.get(device_id)
+        if (
+            not device
+            or classify_device(device) != DeviceCategory.MUSIC_HOST
+            or self.ssl_client is None
+        ):
+            return False
+        try:
+            ok = await self.ssl_client.send_control_media(
+                device_id,
+                str(device.get("uid") or ""),
+                action,
+                value,
+            )
+        except (ConnectionError, ValueError) as e:
+            _LOGGER.warning("Music control failed device=%s: %s", device_id, e)
+            return False
+        if not ok:
+            return False
+
+        optimistic: dict[str, Any] = {}
+        if action == "play":
+            optimistic.update(media_state="playing", music_play_status=1)
+        elif action == "pause":
+            optimistic.update(media_state="paused", music_play_status=0)
+        elif action == "volume" and value is not None:
+            optimistic["volume"] = max(0, min(100, int(value)))
+        elif action == "mute":
+            state = self.device_states.get(device_id, {})
+            optimistic["muted"] = not bool(state.get("muted", False))
+        elif action == "seek" and value is not None:
+            optimistic["media_position"] = max(0, int(value) / 1000)
+        if optimistic:
+            self.state_store.merge(
+                device_id, optimistic, StateSource.OPTIMISTIC
+            )
+            self.async_set_updated_data(self.device_states)
+        return True
 
     # ------------------------------------------------------------------
     # Clothes dryer control (cmd=98)

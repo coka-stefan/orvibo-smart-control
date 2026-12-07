@@ -14,7 +14,8 @@ from .meari_session import CMD_MEARI_SESSION, build_session_request
 from .const import (
     CLIENT_CERT, CLIENT_KEY, SERVER_CA, ID_UNSET, DEFAULT_KEY,
     SSL_MAX_RECONNECT_ATTEMPTS,
-    CMD_HELLO, CMD_LOGIN, CMD_STATE_UPDATE, CMD_CONTROL, CMD_HEARTBEAT, CMD_HANDSHAKE,
+    CMD_HELLO, CMD_LOGIN, CMD_STATE_UPDATE, CMD_CONTROL, CMD_MUSIC_CONTROL,
+    CMD_HEARTBEAT, CMD_HANDSHAKE,
     CMD_CLOTHES_HORSE_CONTROL, CMD_CLOTHES_HORSE_STATE, CMD_CLOTHES_HORSE_QUERY,
     CMD_COS_AUTH, CMD_TEMP_PASSWORD, CMD_DELETE_AUTHORIZATION,
 )
@@ -73,6 +74,8 @@ class SSLClient:
         self.HEARTBEAT_MAX_FAILURES = 2
 
         self._pending_requests = PendingRequests()
+        self._speech_request_lock = asyncio.Lock()
+        self._speech_request_identity: dict | None = None
         self._meari_request_identity: dict | None = None
         # Control response timeout (seconds)
         self._control_response_timeout: float = 3.0
@@ -365,6 +368,100 @@ class SSLClient:
             state=state
         )
         _LOGGER.debug("Sending switch control: device=%s state=%s payload=%s", device_id, state, payload)
+        await self._send_packet(payload, self.session_key)
+        return True
+
+    async def send_control_media(
+        self,
+        device_id: str,
+        device_uid: str,
+        action: str,
+        value: int | None = None,
+    ) -> bool:
+        """Send one cloud music command to a MixPad background-music host."""
+        await self.connect_and_login()
+        if not self.session_key or self.session_key == DEFAULT_KEY.encode("utf-8"):
+            _LOGGER.debug("Session key is invalid; cannot send music control")
+            return False
+        payload = HomemateJsonData.ssl_control_media(
+            self.username, device_uid, action, value
+        )
+        _LOGGER.debug(
+            "Sending music control device=%s action=%s value=%s",
+            device_id,
+            action,
+            value,
+        )
+        await self._send_packet(payload, self.session_key)
+        return True
+
+    async def update_speech_scene(self, scene_no: str, binding: dict) -> bool:
+        """Wait for the cloud to acknowledge the stored speech-text update."""
+        return await self._send_speech_scene_request(
+            HomemateJsonData.ssl_update_speech_scene(
+                self.username, scene_no, binding,
+            )
+        )
+
+    async def execute_speech_scene(self, scene_no: str, scene_id: int | None) -> bool:
+        """Trigger a saved scene once; never replay an uncertain result."""
+        return await self._send_speech_scene_request(
+            HomemateJsonData.ssl_execute_speech_scene(
+                self.username, scene_no, scene_id,
+            )
+        )
+
+    async def _send_speech_scene_request(
+        self, payload: dict, timeout: float = 10.0,
+    ) -> bool:
+        async with self._speech_request_lock:
+            if not await self.connect_and_login():
+                raise ConnectionError("speech cloud connection unavailable")
+            if not self.session_key or self.session_key == DEFAULT_KEY.encode("utf-8"):
+                raise ConnectionError("speech cloud session unavailable")
+            identity = {
+                field: payload[field]
+                for field in ("cmd", "serial", "uniSerial", "sceneNo")
+            }
+            future = self._pending_requests.register("speech_scene")
+            self._speech_request_identity = identity
+            try:
+                await self._send_packet(payload, self.session_key)
+                result = await self._pending_requests.wait(
+                    "speech_scene", future, timeout,
+                )
+                if result is None:
+                    raise ConnectionError("speech scene response unavailable")
+                # A completed socket write is not an acknowledged scene action.
+                status = result.get("status")
+                return type(status) is int and status == 0 or (
+                    isinstance(status, str) and status == "0"
+                )
+            finally:
+                self._speech_request_identity = None
+                self._pending_requests.discard("speech_scene", future)
+
+    def _handle_speech_scene_response(self, data: dict) -> bool:
+        identity = self._speech_request_identity
+        if identity is None or data.get("cmd") != identity["cmd"]:
+            return False
+        # Require a request identifier and reject conflicting echoed fields.
+        # A delayed ACK must never authorize a later utterance's execution.
+        if not any(data.get(field) is not None for field in ("serial", "uniSerial")):
+            return False
+        for field in ("serial", "uniSerial", "sceneNo"):
+            if data.get(field) is not None and str(data[field]) != str(identity[field]):
+                return False
+        return self._pending_requests.resolve("speech_scene", data)
+
+    async def send_media_status_query(self, device_uid: str) -> bool:
+        """Request the official app's MixPad music property set."""
+        await self.connect_and_login()
+        if not self.session_key or self.session_key == DEFAULT_KEY.encode("utf-8"):
+            return False
+        payload = HomemateJsonData.ssl_query_media_status(
+            self.username, device_uid
+        )
         await self._send_packet(payload, self.session_key)
         return True
 
@@ -979,6 +1076,14 @@ class SSLClient:
                     await self._handle_device_status_report(data)
                 elif data.get("namespace") == "device_manage" and data.get("action") == "upLoadDeviceList":
                     await self._handle_upload_device_list(data)
+                elif cmd == CMD_CONTROL:
+                    _LOGGER.debug("Received device control cmd=15 response status=%s", data.get("status"))
+                elif cmd == CMD_MUSIC_CONTROL:
+                    if not self._handle_media_status_response(data):
+                        _LOGGER.debug("Received cmd=289 response without music state status=%s", data.get("status"))
+                elif cmd in (195, 197):
+                    if not self._handle_speech_scene_response(data):
+                        _LOGGER.debug("Received unmatched scene response cmd=%s", cmd)
                 elif cmd == CMD_STATE_UPDATE:
                     await self._handle_state_update(data)
                 elif cmd == CMD_CLOTHES_HORSE_STATE:
@@ -1112,6 +1217,42 @@ class SSLClient:
         
         _LOGGER.debug("[SSL output] deviceStatusReport raw data: deviceId=%s", dev_id)
         self.on_status_update(dev_id, raw_status)
+
+    def _handle_media_status_response(self, data: dict) -> bool:
+        """Translate a type=13 statusList response into normal state updates."""
+        status = data.get("status")
+        if status not in (None, 0, "0"):
+            _LOGGER.warning("Music command failed cmd=289 status=%s", status)
+            return False
+        response_data = data.get("data")
+        if not isinstance(response_data, dict):
+            return False
+        status_list = response_data.get("statusList")
+        if not isinstance(status_list, list):
+            return False
+
+        uid = str(response_data.get("uid") or data.get("uid") or "")
+        handled = False
+        for item in status_list:
+            if not isinstance(item, dict):
+                continue
+            device_id = str(item.get("deviceId") or "")
+            property_name = item.get("property")
+            if not device_id or not isinstance(property_name, str):
+                continue
+            self.on_status_update(
+                device_id,
+                {
+                    "raw_data": data,
+                    "properties": {property_name: item.get("value")},
+                    "deviceId": device_id,
+                    "uid": uid,
+                    "cmd": CMD_MUSIC_CONTROL,
+                    "online": True,
+                },
+            )
+            handled = True
+        return handled
 
     async def _handle_state_update(self, data: dict):
         """Handle cmd=42 cloud live-state pushes; extract raw data only without parsing state."""

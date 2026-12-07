@@ -22,7 +22,7 @@ from .const import (
     HTTPS_HOST, HTTP_HEADERS,
     SOFTWARE_NAME, SOFTWARE_VER, SOFTWARE_VERSION,
     SYS_VERSION, HARDWARE_VERSION, LANGUAGE, PHONE_NAME, DEBUG_INFO,
-    CMD_HELLO, CMD_LOGIN, CMD_CONTROL, CMD_HEARTBEAT,
+    CMD_HELLO, CMD_LOGIN, CMD_CONTROL, CMD_MUSIC_CONTROL, CMD_HEARTBEAT,
     CMD_CLOTHES_HORSE_CONTROL, CMD_CLOTHES_HORSE_QUERY,
     CMD_COS_AUTH, CMD_TEMP_PASSWORD, CMD_DELETE_AUTHORIZATION,
 )
@@ -188,6 +188,115 @@ class HomemateJsonData:
             "debugInfo": DEBUG_INFO,
         }
         return payload
+
+    @classmethod
+    def ssl_control_media(
+        cls,
+        username: str,
+        device_uid: str,
+        action: str,
+        value: int | None = None,
+    ):
+        """Build the MixPad music command recovered from ZhiJia365 5.2.6.307."""
+        action_values = {
+            "pause": 0,
+            "play": 1,
+            "volume": 2,
+            "mute": 3,
+            "play_mode": 5,
+            "previous": 6,
+            "next": 7,
+            "seek": 11,
+        }
+        if action not in action_values:
+            raise ValueError(f"unsupported media action: {action}")
+
+        data = {
+            "type": 2,
+            "order": "song control",
+            "value1": action_values[action],
+        }
+        if action == "play":
+            data["value2"] = 2
+        elif action in {"volume", "play_mode", "seek"}:
+            if value is None:
+                raise ValueError(f"media action {action} requires a value")
+            data["value2"] = int(value)
+
+        return {
+            "uid": device_uid,
+            "userName": username,
+            "data": data,
+            "cmd": CMD_MUSIC_CONTROL,
+            "serial": generate_serial(),
+            "clientType": 1,
+            "uniSerial": generate_serial(use_time=True),
+            "serverRecord": False,
+            "ver": SOFTWARE_VER,
+            "debugInfo": DEBUG_INFO,
+        }
+
+    @classmethod
+    def ssl_update_speech_scene(
+        cls, username: str, scene_no: str, binding: dict,
+    ) -> dict:
+        """Modify one existing scene binding (APK core.c.l2 / util.d3.g)."""
+        return cls._ssl_scene_request(
+            username, scene_no, 195, sceneBindList=[dict(binding)],
+        )
+
+    @classmethod
+    def ssl_execute_speech_scene(
+        cls, username: str, scene_no: str, scene_id: int | None,
+    ) -> dict:
+        """Execute the saved scene with the official manual trigger type."""
+        if scene_id is not None and (type(scene_id) is not int or scene_id <= 0):
+            raise ValueError("invalid scene ID")
+        return cls._ssl_scene_request(
+            username, scene_no, 197, triggerType=0,
+            **({"sceneId": scene_id} if scene_id is not None else {}),
+        )
+
+    @classmethod
+    def _ssl_scene_request(
+        cls, username: str, scene_no: str, cmd: int, **fields,
+    ) -> dict:
+        if not isinstance(scene_no, str) or not scene_no.strip():
+            raise ValueError("invalid scene number")
+        return {
+            "userName": username,
+            "sceneNo": scene_no,
+            **fields,
+            "cmd": cmd,
+            "serial": generate_serial(),
+            "clientType": 1,
+            "uniSerial": generate_serial(use_time=True),
+            "serverRecord": False,
+            "ver": SOFTWARE_VER,
+            "debugInfo": DEBUG_INFO,
+        }
+
+    @classmethod
+    def ssl_query_media_status(cls, username: str, device_uid: str):
+        """Query the property list used by the official MixPad music screen."""
+        return {
+            "uid": device_uid,
+            "userName": username,
+            "data": {
+                "type": 13,
+                "property": (
+                    "music_current_song,music_play_status,music_play_mode,"
+                    "volume,mute"
+                ),
+            },
+            "cmd": CMD_MUSIC_CONTROL,
+            "serial": generate_serial(),
+            "clientType": 1,
+            "uniSerial": generate_serial(use_time=True),
+            "serverRecord": False,
+            "ver": SOFTWARE_VER,
+            "debugInfo": DEBUG_INFO,
+        }
 
     @classmethod
     def ssl_control_ac(
