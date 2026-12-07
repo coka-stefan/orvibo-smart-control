@@ -2,6 +2,23 @@
 
 ## [Unreleased]
 
+## [0.2.6b20] - 2026-12-07
+
+### Added
+
+- MixPad background music controls: a `media_player` entity with play/pause,
+  next/previous, volume, mute and seek. Ported from upstream
+  maycode0-0/orvibo-smart-control (c987970, bb936e8).
+- `orvibo_smart_control.speak` action that makes a MixPad speak through an
+  ORVIBO app scene with one "Voice announcement" action. Ported from upstream
+  (4afbef4).
+
+### Fixed
+
+- Lights keep their on/off state when a partial status report carries only
+  brightness or placeholder values; only an explicit power report changes it.
+  Ported from upstream (f100c4b).
+
 ## [0.2.6b19] - 2026-12-07
 
 ### Fixed
