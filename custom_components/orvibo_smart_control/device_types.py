@@ -415,6 +415,12 @@ HARDWARE_VERIFIED_CATEGORIES = frozenset({
     DeviceCategory.RELAY_CURTAIN,
 })
 
+# Protocol support recovered from the official APK. Keep this separate from
+# hardware verification so diagnostics do not claim an on-device test occurred.
+PROTOCOL_SUPPORTED_CATEGORIES = frozenset({
+    DeviceCategory.MUSIC_HOST,
+})
+
 
 def is_hidden_category(category: DeviceCategory) -> bool:
     """Determine whether this category should be hidden (not displayed or added to HA)."""
@@ -450,7 +456,10 @@ def get_device_profile(device: Dict[str, Any]) -> DeviceProfile:
         # A catalogue/category match is identification evidence, not control
         # evidence.  Only hardware-verified profiles may leave registration-only.
         registration_only=(
-            not hardware_verified
+            not (
+                hardware_verified
+                or category in PROTOCOL_SUPPORTED_CATEGORIES
+            )
             or category == DeviceCategory.LIGHT_VIRTUAL_GROUP
         ),
     )

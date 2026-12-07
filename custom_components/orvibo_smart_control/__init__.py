@@ -48,7 +48,17 @@ from .frontend_resources import async_register_card_resources
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS = ("switch", "light", "cover", "sensor", "binary_sensor", "climate", "fan", "camera")
+PLATFORMS = (
+    "switch",
+    "light",
+    "cover",
+    "sensor",
+    "binary_sensor",
+    "climate",
+    "fan",
+    "camera",
+    "media_player",
+)
 
 # This integration is configured through config entries and does not read configuration.yaml.
 # Newer HA versions require the domain argument for empty_config_schema.

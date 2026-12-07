@@ -22,6 +22,7 @@ PLATFORM_SENSOR = "sensor"
 PLATFORM_BINARY_SENSOR = "binary_sensor"
 PLATFORM_CAMERA = "camera"
 PLATFORM_SWITCH = "switch"
+PLATFORM_MEDIA_PLAYER = "media_player"
 
 
 class ControlChannel(str, Enum):
@@ -78,7 +79,8 @@ _STATUS_ONLY_TYPES = frozenset({107})
 
 # This integration uses a cloud-only path (ADR-4); cameras use cloud inventory metadata only,
 # with no MixPad LAN or SDK controls; this does not determine video stream transport.
-_CLOUD_ONLY_TYPES = frozenset({14, 52, 107, 162, 522})
+# The background music host (128) is controlled only through the cloud.
+_CLOUD_ONLY_TYPES = frozenset({14, 52, 107, 128, 162, 522})
 
 # Read-only categories (no device control channel; state updates continue)
 _STATUS_ONLY_CATEGORIES = frozenset(
@@ -146,6 +148,7 @@ _CATEGORY_PLATFORMS: Dict[DeviceCategory, FrozenSet[str]] = {
     DeviceCategory.CAMERA_NVR: frozenset({PLATFORM_SENSOR}),
     DeviceCategory.MIX_SWITCH: frozenset({PLATFORM_SWITCH}),
     DeviceCategory.BACH_SWITCH: frozenset({PLATFORM_SWITCH}),
+    DeviceCategory.MUSIC_HOST: frozenset({PLATFORM_MEDIA_PLAYER}),
 }
 
 

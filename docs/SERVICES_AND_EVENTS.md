@@ -6,6 +6,7 @@ All services are in the `orvibo_smart_control` domain. When there are multiple c
 
 | Service | Purpose | Response |
 | --- | --- | --- |
+| `speak` | Update a dedicated scene's announcement text and trigger the MixPad announcement | `stage`, `scene_no` |
 | `refresh_devices` | Immediately refresh the selected config entry's device snapshot | None |
 | `set_lock_user_name` | Set or clear the display name for a door-lock user number | None |
 | `fetch_video` | Fetch and archive a door-lock event recording | `ok`, `media_id`, or `error` |
@@ -16,6 +17,31 @@ All services are in the `orvibo_smart_control` domain. When there are multiple c
 | `list_temp_passwords` | Read server-side authorization metadata | Grouped by device ID; no passwords |
 
 Services with responses use Home Assistant's optional response mechanism. Set `response_variable` in an automation when the result is needed.
+
+## MixPad media player actions
+
+Background music hosts (`deviceType=128`) expose the standard `media_player.media_play`, `media_pause`, `media_previous_track`, `media_next_track`, `volume_set`, `volume_mute` and `media_seek` actions. Volume uses Home Assistant's `volume_level: 0..1` and seeking uses `seek_position` in seconds; the integration converts them to a percentage and milliseconds. These actions need the default combined mode or cloud-only mode. Text announcements use the separate `speak` service below. Arbitrary audio URLs, files and source selection are not supported; the entity has no `PLAY_MEDIA` feature and cannot be a `tts.speak` target.
+
+## MixPad text announcements
+
+### `speak`
+
+First create a scene with a unique name in the ORVIBO app (for example `HA announcement`) that contains only one "Voice announcement" action for the target MixPad, and run it manually once to confirm the panel speaks. Then call:
+
+```yaml
+action: orvibo_smart_control.speak
+data:
+  scene_name: HA announcement
+  message: Welcome home
+```
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `entry_id` | No | Required when there are multiple config entries |
+| `scene_name` | Yes | Exact scene name as saved in the app |
+| `message` | Yes | 1-300 characters: CJK ideographs, ASCII letters, digits, whitespace and `, . ! ?` (ASCII or full-width) |
+
+The text rules match the app's ordinary announcement editor; text is never truncated. The app scene keeps the last text. The service needs the default combined mode or cloud-only mode. A `speech_scene_executed` stage means the cloud acknowledged the trigger; it does not prove the panel spoke. Failures raise a Home Assistant error and are not retried automatically. After an execution timeout, check the panel before retrying to avoid a duplicate announcement. See the [text announcement guide](mixpad-audio-playback.md) for preparation details and limits.
 
 ## Refresh and user mappings
 

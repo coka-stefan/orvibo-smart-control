@@ -1,3 +1,30 @@
+speak:
+  name: MixPad text announcement
+  description: Update the announcement text of a dedicated ORVIBO app scene and then execute it. The scene must contain exactly one voice announcement action; the app keeps the last text.
+  fields:
+    entry_id:
+      name: Config entry ID
+      description: Required when more than one integration config entry exists
+      required: false
+      selector:
+        config_entry:
+          integration: orvibo_smart_control
+    scene_name:
+      name: Dedicated scene name
+      description: Exact, unique name of a scene in the ORVIBO app that contains only one MixPad voice announcement action
+      required: true
+      example: HA announcement
+      selector:
+        text:
+    message:
+      name: Announcement text
+      description: Up to 300 characters of Chinese, English letters, digits, whitespace and the punctuation , . ! ? (ASCII or full-width). Each call overwrites the scene text.
+      required: true
+      example: This is a test announcement
+      selector:
+        text:
+          multiline: true
+
 refresh_devices:
   name: Refresh device snapshots
   description: Refresh the cloud device inventory and state snapshot for the specified
